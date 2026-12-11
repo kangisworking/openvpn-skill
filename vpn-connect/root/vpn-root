@@ -1,0 +1,43 @@
+#!/bin/bash
+# vpn-root — root 로 도는 부분. root 소유 자리(/usr/local/libexec)에 설치되고 사용자가 고칠 수 없다.
+# 받는 말은 up · down 둘뿐(옵션을 밖에서 못 넣음). 설정 · 실행 파일 · 라이브러리는 모두 root 소유 사본만 쓴다.
+set -u
+D=/usr/local/libexec/vpn-tool                 # root 소유: openfortivpn 사본 + lib/
+CONF=/usr/local/etc/vpn-tool/openfortivpn.conf
+LOG=/var/log/vpn-tool.log                      # 걸러진 로그(644, 쿠키 · 세션 값 없음)
+FULL=/var/log/vpn-tool.full.log                # 원본 로그(600)
+URLF=/var/run/vpn-tool.url                     # SAML 로그인 주소 한 줄(644)
+PIDF=/var/run/vpn-tool.pid
+BIN="$D/openfortivpn"
+[ "$#" -eq 1 ] || { echo "쓰는 법: vpn-root up|down" >&2; exit 64; }
+mine() { # pid 가 우리 openfortivpn 사본인지(번호 재사용 방지)
+  local p; p="$(cat "$PIDF" 2>/dev/null)" || return 1
+  [ -n "$p" ] && [ "$(ps -p "$p" -o command= 2>/dev/null | awk '{print $1}')" = "$BIN" ]
+}
+filter() { # 원본은 600 에, 걸러서 644 로
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$FULL"
+    case "$line" in
+      *Authenticate\ at*) u="${line#*\'}"; u="${u%\'*}"; printf '%s\n' "$u" > "$URLF"; chmod 644 "$URLF"
+                          echo "SAML 로그인 주소가 나왔습니다" >> "$LOG" ;;
+      *) printf '%s\n' "$line" | sed -E 's/(id|cookie|SVPNCOOKIE|token)=[^ &]+/\1=<값>/Ig; s/[A-Za-z0-9+\/_%-]{24,}/<값>/g' >> "$LOG" ;;
+    esac
+  done
+}
+case "$1" in
+  up)
+    mine && { echo "이미 돌고 있음"; exit 0; }
+    rm -f "$PIDF" "$URLF"; : > "$LOG"; : > "$FULL"; chmod 644 "$LOG"; chmod 600 "$FULL"
+    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin OPENSSL_CONF=/usr/local/etc/vpn-tool/empty.cnf \
+        OPENSSL_MODULES=/usr/local/etc/vpn-tool/empty.d OPENSSL_ENGINES=/usr/local/etc/vpn-tool/empty.d \
+        "$BIN" -c "$CONF" --saml-login > >(filter >/dev/null 2>&1) 2>&1 </dev/null &
+    echo $! > "$PIDF"; chmod 644 "$PIDF"; disown
+    echo "시작함" ;;
+  down)
+    mine || { rm -f "$PIDF"; echo "돌고 있지 않음"; exit 0; }
+    p="$(cat "$PIDF")"; kill -TERM "$p"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+    mine && kill -KILL "$p"
+    rm -f "$PIDF" "$URLF"; echo "내림" ;;
+  *) echo "쓰는 법: vpn-root up|down" >&2; exit 64 ;;
+esac

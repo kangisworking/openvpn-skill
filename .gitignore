@@ -1,0 +1,33 @@
+# 개인 설정 · 상태(스킬은 이것들을 ~/.vpn-connect/ 에 두지만, 실수로 폴더 안에 둬도 올라가지 않게)
+conf.env
+**/conf.env
+*.env
+!conf.env.example
+!**/conf.env.example
+drops.log
+pushes.log
+paused
+.login_state
+.up.*
+.aside_step.js
+snapshots/
+
+# 빌드 산출물 · 받은 소스 · 설치 사본(root 로 옮길 실행 파일)
+build/
+dist/
+src/
+
+# 도구 상태 폴더 · 세션 흔적
+.omc/
+.claude/
+.codex/
+.vscode/
+.idea/
+
+# 기타
+__pycache__/
+*.pyc
+*.bak*
+*.orig
+*.log
+.DS_Store

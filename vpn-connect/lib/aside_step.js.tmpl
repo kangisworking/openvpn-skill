@@ -1,0 +1,70 @@
+// vpn-tool: Aside 에서 Microsoft 로그인을 끝까지(결정적 DOM 조작, 키 입력 흉내 · 좌표 클릭 아님).
+// 화면 글 · 계정 · 주소는 출력하지 않고 단계 이름만 낸다. REPL 한 번(120초 제한)에 이 탭을 열고 닫는다(끝나면 탭이 같이 닫힘).
+const URL_ = __URL__, HINT = __HINT__, LIMIT = __LIMIT__, GATEWAY = __GATEWAY__, TRUSTCERT = __TRUSTCERT__, DRY = __DRY__, PORT = __PORT__, TOKEN = __TOKEN__;
+// console.log 는 REPL 이 끝나야 나오므로, 실시간 신호는 이 컴퓨터의 작은 서버(127.0.0.1)로도 보낸다.
+const out = (k, v) => { console.log(k + ':' + (v ?? '')); fetch('http://127.0.0.1:' + PORT + '/' + TOKEN + '/' + k + '/' + encodeURIComponent(v ?? '')).catch(() => {}); };
+await openTab(URL_);
+const vis = async (sel) => { const l = page.locator(sel); return (await l.count()) > 0 && await l.first().isVisible().catch(() => false); };
+const t0 = Date.now(); let last = '', unknownSince = 0, lastNum = '', acted = {};
+while (Date.now() - t0 < LIMIT * 1000) {
+  let st = 'wait';
+  const u = page.url();
+  try {
+    if (/^http:\/\/(127\.0\.0\.1|localhost):8020/.test(u)) st = 'done';
+    else if (GATEWAY && u.startsWith('chrome-error://') && (await vis('#details-button')) && await (async () => {
+      // 경고 화면의 page.url() 은 chrome-error 라 실제 주소가 안 보인다. 탭 목록의 주소가 설정의 호스트 · 포트와 정확히 같은 경고 탭이 하나뿐일 때만 그 탭으로 본다.
+      const tl = await listBrowserTabs();
+      const hit = tl.filter(x => { try { return new URL(x.url).host === GATEWAY && /개인 정보 보호|Privacy error/i.test(x.title || ''); } catch (e) { return false; } });
+      return hit.length === 1;
+    })()) {
+      // 게이트웨이(설정의 호스트 · 포트와 정확히 같은 주소)의 인증서 경고. 사용자가 허락했을 때(TRUSTCERT)만, 그리고 누르기 직전에
+      // 파이썬이 그 서버 인증서를 그때 받아 저장된 지문과 대조해 「ok」 일 때만 「고급 → 계속 진행」을 누른다. 다른 경고는 건드리지 않음.
+      if (!TRUSTCERT) st = 'cert-warning';
+      else if (acted.cert) st = 'cert-warning-proceed';
+      else {
+        const ans = await (await fetch('http://127.0.0.1:' + PORT + '/' + TOKEN + '/verify/now')).text().catch(() => 'diff');
+        if (ans !== 'ok') st = 'cert-mismatch';
+        else if (DRY) st = 'cert-warning-dry-ok';
+        else { acted.cert = 1; await page.locator('#details-button').click(); await page.locator('#proceed-link').click(); out('CERT', 'proceeded'); st = 'cert-warning-proceed'; }
+      }
+    }
+    else if (!u.includes('login.microsoftonline.com')) st = 'wait';
+    else if (await vis('#idRichContext_DisplayNumber, #idRemoteNGC_DisplaySign')) {
+      st = 'number';
+      const n = (await page.locator('#idRichContext_DisplayNumber, #idRemoteNGC_DisplaySign').first().innerText()).trim().slice(0, 4);
+      if (n && n !== lastNum) { lastNum = n; out('NUM', n); }
+    }
+    else if (await vis('input[type="password"]')) st = 'password';
+    else if (await vis('#usernameError, #passwordError, #idTD_Error')) st = 'error';
+    else if (await vis('input[name="loginfmt"]')) {
+      if (HINT && !acted.email) { acted.email = 1; await page.locator('input[name="loginfmt"]').first().fill(HINT); await page.locator('#idSIButton9').first().click(); st = 'email'; }
+      else st = HINT ? 'email' : 'email-empty';
+    }
+    else if (HINT && await vis('#tilesHolder')) {
+      const tile = page.locator('#tilesHolder [role="button"], #tilesHolder .tile').filter({ hasText: HINT }).first();
+      if (!acted.tile && await tile.count()) { acted.tile = 1; await tile.click(); }
+      st = 'account';
+    }
+    else if (await vis('[data-value="PhoneAppNotification"]')) { if (!acted.proof) { acted.proof = 1; await page.locator('[data-value="PhoneAppNotification"]').first().click(); } st = 'proof'; }
+    else if (await vis('#KmsiCheckboxField, #KmsiDescription')) { if (!acted.stay) { acted.stay = 1; await page.locator('#idSIButton9').first().click(); } st = 'stay'; }
+    else if ((await vis('#idA_PWD_SwitchToPassword') && await vis('#idSIButton9')) || (await page.getByRole('button', { name: /알림 보내기|Send notification/i }).count()) > 0) {
+      // 「휴대폰으로 ID 확인 요청 보내기」 화면: 알림 보내기 단추(사용자 지시로 누름). 비밀번호 칸이 아님.
+      if (!acted.notify) { acted.notify = 1; await page.locator('#idSIButton9').first().click(); }
+      else if (!acted.again && (await vis('#idDiv_RemoteNGC_PageDescription2'))) { acted.again = 1; await page.locator('#idSIButton9').first().click(); }
+      st = 'send-notification';
+    }
+    else if (await vis('#idDiv_SAOTCAS_Title, #idDiv_SAOTCC_Description, #idDiv_RichContext')) st = 'waiting-phone';
+    else if (acted.notify) {
+      st = 'waiting-phone';   // 알림 보내기를 누른 뒤의 화면은 승인 기다림으로 본다(번호가 있으면 위에서 잡힘)
+      if (!acted.ids) { acted.ids = 1; out('IDS', await page.evaluate(() => [...document.querySelectorAll('[id]')].filter(e => e.offsetParent !== null).map(e => e.id).slice(0, 40).join(','))); }
+    }
+    else st = 'unknown';
+  } catch (e) { st = 'wait'; if (!acted.err) { acted.err = 1; out('ERR', String(e).replace(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/g, '<주소>').slice(0, 100)); } }
+  if (st === 'unknown') { if (!unknownSince) unknownSince = Date.now(); if (Date.now() - unknownSince < 8000) st = 'wait'; } else unknownSince = 0;
+  if (st !== last) { last = st; out('STAGE', st); }
+  if (['done', 'password', 'error', 'unknown', 'email-empty', 'cert-warning', 'cert-mismatch', 'cert-warning-dry-ok'].includes(st)) { if (st === 'password') { /* 사용자가 넣을 때까지 이어서 기다림 */ } else break; }
+  await sleep(1500);
+}
+out('END', last);
+await sleep(800);   // 마지막 신호가 서버에 닿을 시간
+if (last === 'done') await closeTab(page);   // 멈춘 화면(경고 · 비밀번호 등)은 사용자가 이어 쓰도록 탭을 남김
